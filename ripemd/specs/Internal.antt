@@ -1,0 +1,31 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The ripemd-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts of the steps inside this crate say. Those for callers don't mention it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from Rattle.ripemd.specs.Paper use block, compress
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- The hash value after the first `n` blocks of `bytes`, from any value `iv`. The paper's `hash` starts from `initial`.
+unfoldable pub chain : (iv bytes : List ℕ) (n : ℕ) → List ℕ
+chain iv _ zero = iv
+chain iv bytes (suc n) = compress (chain iv bytes n) (block bytes n)
+
+-- `old` with `new` written over it from `at` on
+abbrev pub paste : (at : ℕ) (old new : List ℕ) → List ℕ
+paste at old new = take at old ++ (new ++ drop (at + length new) old)
+
+-- How many bytes of a message are in whole blocks
+abbrev pub whole : (message : List ℕ) → ℕ
+whole message = 64 * (length message / 64)
+
+-- A hasher holds a message if it has hashed the whole blocks and kept the rest. Its length wraps.
+pub record Holds (iv message h kept : List ℕ) (num len : ℕ) : Type 0 where
+  pub chained : h ≡ chain iv message (length message / 64)
+  pub count : num ≡ length message % 64
+  pub rest : take num kept ≡ drop (whole message) message
+  pub total : len ≡ length message % 2 ^ 64

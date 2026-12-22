@@ -1,0 +1,139 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The ripemd-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The hasher: the answers to the goals that the default tactic leaves. The lemmas that they cite are in `Chain`,
+-- `Final`, `Update` and `Messages`.
+from RattleGenerated.Prelude use ThisTarget
+mod Hashers ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.ripemd.crate.needs use
+    hasher-compress_bytes-loop-i-init-goal,
+    hasher-compress_bytes-loop-i-preserved-goal,
+    hasher-impl-Digest-for-Ripemd160-new-returns-goal,
+    hasher-impl-Digest-for-Ripemd160-update_bytes-returns-goal,
+    hasher-impl-Digest-for-Ripemd160-update_bytes-returns-then-len-kept-goal,
+    hasher-impl-Ripemd160-closed-returns-goal,
+    hasher-put-returns-goal
+from Rattle.ripemd.crate.proofs.Chain use holds-kept, holds-nothing
+from Rattle.ripemd.crate.proofs.Messages use chain-initial, holds, is-after
+from Rattle.ripemd.crate.proofs.Update use final-is, fills, put-is, update-empty, update-filled
+from Rattle.ripemd.specs use compress, initial, pad, to_bytes
+from Rattle.ripemd.specs.Internal use Holds, chain, paste
+from native.List use drop, length, replicate, take
+from std.List use List, append_assoc, ◌++◌, ◌∷◌, []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Blocks
+
+pub hasher-compress_bytes-loop-i-init {𝓁} : hasher-compress_bytes-loop-i-init-goal {𝓁}
+unfolding chain
+hasher-compress_bytes-loop-i-init known = (omega, refl)
+
+pub hasher-compress_bytes-loop-i-preserved {𝓁} : hasher-compress_bytes-loop-i-preserved-goal {𝓁}
+unfolding chain
+hasher-compress_bytes-loop-i-preserved known =
+    let next : known.i.result ≡ suc known.loop-i.i = omega only known.i.is in
+    (omega (known.loop-i-test.is, known.i.is),
+      rw next
+        (known.compress-state.ensures.value
+        ∙ ap (λ h. compress h (take 64 (drop (64 * known.loop-i.i) known.args.bytes.now))) known.loop-i.invariant.1))
+
+-- ---- Messages
+
+pub hasher-put-returns {𝓁} : hasher-put-returns-goal {𝓁}
+hasher-put-returns known =
+    known.end-target
+    ∙ put-is known.args.target.old known.args.source.now known.borrow-split_at_mut.new
+        known.split_at_mut.result.0.old known.split_at_mut.result.0.new
+        known.split_at_mut.result.1.old known.split_at_mut.result.1.new
+        known.split_at_mut-2.result.0.new known.split_at_mut-2.result.1.old
+        known.split_at_mut-2.result.1.new known.args.at known.len.result known.len.ensures.value
+        known.split_at_mut.ensures.front known.split_at_mut.ensures.rest
+        known.split_at_mut.ensures.writes_back known.end-value-2.0 known.split_at_mut-2.ensures.rest
+        (known.end-value-2.1.0 ∙ known.split_at_mut-2.ensures.writes_back)
+        (known.end-value.0 ∙ known.copy_from_slice.ensures.value) known.end-value.1.0
+
+pub hasher-impl-Ripemd160-closed-returns {𝓁} : hasher-impl-Ripemd160-closed-returns-goal {𝓁}
+hasher-impl-Ripemd160-closed-returns known message got_it =
+    let h : List ℕ = known.fields_of-self.h in
+    let len : ℕ = known.fields_of-self.len in
+    let buffer : List ℕ = known.fields_of-self.buffer in
+    let num : ℕ = known.kept.result in
+    let held = holds message h buffer num len known.kept.is (sym known.fields_of-self.is ∙ got_it) in
+    let count : ℕ = known.if-kept-lt56.count in
+    let case : ((num < 56) × (count ≡ 1)) ⊎ ((56 ≤ num) × (count ≡ 2)) =
+      elim known.if-kept-lt56.branch [
+        | inl way ↦ inl (way.if-kept-lt56.is, way.count-is)
+        | inr way ↦ inr (way.if-kept-lt56.is, way.count-is)
+      ] in
+    let few : count ≤ 2 = elim case [ inl one ↦ omega one.1 | inr two ↦ omega two.1 ] in
+    known.digest.ensures.value
+    ∙ ap to_bytes (final-is initial message h buffer known.split_at.result.0.now known.borrow-put.new known.borrow-put-2.new
+        known.to_le_bytes.result known.borrow-compress_bytes.new num len count known.wrapping_mul.result held
+        known.ranges-fields_of-self.self-buffer-length (omega (known.kept.is)) few
+        (fills num (length message) count held.count case) known.split_at.ensures.front known.put.ensures.value
+        known.wrapping_mul.ensures.value known.to_le_bytes.range-length known.to_le_bytes.ensures.value
+        known.put-2.ensures.value known.ranges-returned-last-2.last-length known.compress_bytes.ensures.value
+      ∙ chain-initial (pad message) (length (pad message) / 64))
+
+pub hasher-impl-Digest-for-Ripemd160-new-returns {𝓁} : hasher-impl-Digest-for-Ripemd160-new-returns-goal {𝓁}
+hasher-impl-Digest-for-Ripemd160-new-returns known =
+    is-after [] initial (replicate 64 0) 0 0 (holds-nothing initial (replicate 64 0))
+
+pub hasher-impl-Digest-for-Ripemd160-update_bytes-returns-then-len-kept {𝓁} :
+    hasher-impl-Digest-for-Ripemd160-update_bytes-returns-then-len-kept-goal {𝓁}
+hasher-impl-Digest-for-Ripemd160-update_bytes-returns-then-len-kept known message got_it =
+    let h : List ℕ = known.fields_of-self.h in
+    let len : ℕ = known.fields_of-self.len in
+    let buffer : List ℕ = known.fields_of-self.buffer in
+    let num : ℕ = known.kept.result in
+    let piece : List ℕ = known.args.bytes.now in
+    let held = holds message h buffer num len known.kept.is (sym known.fields_of-self.is ∙ got_it) in
+    known.end-self
+    ∙ is-after (message ++ piece) h known.borrow-put.new (num + length piece) known.wrapping_add-len.result
+        (holds-kept initial message h buffer known.borrow-put.new piece num len (num + length piece)
+          known.wrapping_add-len.result held known.ranges-fields_of-self.self-buffer-length
+          (omega (known.if-len-kept.is, known.len-2.ensures.value)) known.put.ensures.value refl
+          (known.wrapping_add-len.ensures.value ∙ ap (λ n. (len + n) % 2 ^ 64) known.len.ensures.value))
+
+pub hasher-impl-Digest-for-Ripemd160-update_bytes-returns {𝓁} :
+    hasher-impl-Digest-for-Ripemd160-update_bytes-returns-goal {𝓁}
+hasher-impl-Digest-for-Ripemd160-update_bytes-returns known message got_it =
+    let h : List ℕ = known.fields_of-self.h in
+    let len : ℕ = known.fields_of-self.len in
+    let len2 : ℕ = known.wrapping_add-len.result in
+    let buffer : List ℕ = known.fields_of-self.buffer in
+    let num : ℕ = known.kept.result in
+    let piece : List ℕ = known.args.bytes.now in
+    let rest : List ℕ = known.if-kept-ne0.rest.now in
+    let tail : List ℕ = known.split_at.result.1.now in
+    let h2 : List ℕ = known.borrow-compress_bytes-2.new in
+    let buffer2 : List ℕ = known.borrow-put-2.new in
+    let blocks : ℕ = known.count.result in
+    let held = holds message h buffer num len known.kept.is (sym known.fields_of-self.is ∙ got_it) in
+    let count : blocks ≡ length rest / 64 = known.count.is ∙ ap (λ n. n / 64) known.len-3.ensures.value in
+    let total : len2 ≡ (len + length piece) % 2 ^ 64 =
+      known.wrapping_add-len.ensures.value ∙ ap (λ n. (len + n) % 2 ^ 64) known.len.ensures.value in
+    let held2 : Holds initial (message ++ piece) h2 buffer2 (length tail) len2 =
+      elim known.if-kept-ne0.branch [
+        | inl way ↦
+          update-filled initial message h buffer piece way.split_at-first.result.0.now rest
+            way.borrow-put-then-kept-ne0.new known.if-kept-ne0.self-h h2 known.if-kept-ne0.self-buffer tail buffer2 num
+            len blocks (length tail) len2 held known.ranges-fields_of-self.self-buffer-length (omega (known.kept.is))
+            (omega (known.if-len-kept.is, known.len-2.ensures.value)) way.split_at-first.ensures.front
+            (ap (λ r. r.now) way.rest-is ∙ way.split_at-first.ensures.rest) way.put-then-kept-ne0.ensures.value
+            (way.self-h-is ∙ way.compress_bytes.ensures.value) count known.compress_bytes-2.ensures.value
+            known.split_at.ensures.rest known.put-2.ensures.value refl total
+        | inr way ↦
+          update-empty initial message h buffer piece h2 known.if-kept-ne0.self-buffer tail buffer2 num len blocks
+            (length tail) len2 held way.if-kept-ne0.is (count ∙ ap (λ r. length r.now / 64) way.rest-is)
+            (known.compress_bytes-2.ensures.value
+            ∙ ap (λ s. chain s rest blocks) way.self-h-is
+            ∙ ap (λ r. chain h r.now blocks) way.rest-is)
+            (known.split_at.ensures.rest ∙ ap (λ r. drop (64 * blocks) r.now) way.rest-is) known.put-2.ensures.value
+            refl total
+      ] in
+    known.end-self ∙ is-after (message ++ piece) h2 buffer2 (length tail) len2 held2

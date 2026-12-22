@@ -1,0 +1,17 @@
+-- Copyright 2026 The bip32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The default tactic. The files below have the goals that it leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.bip32.specs.Lemmas use length-numbers, numbers-append
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from native.List use elements, lengths
+from std.List use append-nil, append_assoc
+
+pub mod Keys
+pub from Keys use *
+
+pub ruleset default_tactic = (with_elements, equal_clones, elements, lengths, append-nil, append_assoc, numbers-append, length-numbers)

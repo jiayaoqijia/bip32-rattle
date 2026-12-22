@@ -1,0 +1,35 @@
+// Copyright 2026 The bip32-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! BIP 32 hierarchical deterministic keys on secp256k1, with the interface of the Rust crate `bip32` 0.6.1.
+//!
+//! The contracts say what each function gives in the words of `specs/Lib.antt`, which follows BIP 32, and each build
+//! proves them.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod child_number;
+mod error;
+mod extended_key;
+mod path;
+
+pub use child_number::ChildNumber;
+pub use error::Error;
+pub use extended_key::{ExtendedKeyAttrs, Prefix, XPrv, XPub};
+pub use path::DerivationPath;
+
+/// The chain code: 32 bytes
+pub type ChainCode = [u8; KEY_SIZE];
+
+/// The depth of a key in its tree
+pub type Depth = u8;
+
+/// The first four bytes of the identifier of a key
+pub type KeyFingerprint = [u8; 4];
+
+/// The four bytes in front of an extended key
+pub type Version = u32;
+
+/// The bytes of a secret key, and of a chain code
+pub const KEY_SIZE: usize = 32;

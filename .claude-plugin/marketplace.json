@@ -1,0 +1,15 @@
+{
+  "name": "bip32-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use bip32-rattle, BIP 32 hierarchical deterministic keys on secp256k1 (the crate bip32 0.6.1) with proofs for Rattle: master keys, private and public children, paths, and xprv and xpub texts, each proved to be what BIP 32 gives. For research only: never with real funds.",
+  "plugins": [
+    {
+      "name": "bip32-rattle",
+      "source": "./",
+      "description": "Use bip32-rattle, BIP 32 hierarchical deterministic keys on secp256k1 (the crate bip32 0.6.1) with proofs for Rattle: master keys, private and public children, paths, and xprv and xpub texts, each proved to be what BIP 32 gives. For research only: never with real funds."
+    }
+  ]
+}

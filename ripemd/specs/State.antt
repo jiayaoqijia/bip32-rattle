@@ -1,0 +1,24 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The ripemd-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts see of a hasher.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌/◌, ◌^◌
+from Rattle.ripemd.specs.Paper use hash
+from native.List use drop, length
+from std.List use List
+
+-- The hash value after the blocks so far, the bytes after them, and the length, which counts modulo 2 ^ 64
+pub record Hasher : Type 0 where
+  pub value : List ℕ
+  pub rest : List ℕ
+  pub size : ℕ
+
+-- The hasher that has got this message. It doesn't matter in which pieces.
+unfoldable pub after : (message : List ℕ) → Hasher
+after message = record {
+  value = hash (length message / 64) message;
+  rest = drop (64 * (length message / 64)) message;
+  size = length message % 2 ^ 64;
+}

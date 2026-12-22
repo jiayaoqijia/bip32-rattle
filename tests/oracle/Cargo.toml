@@ -1,0 +1,10 @@
+# Writes what the Rust crate bip32 does with many seeds, paths and texts.
+[package]
+name = "oracle"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+bip32 = { version = "=0.6.1", features = ["alloc", "secp256k1"] }

@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "bip32",
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//bs58",
+        "//hmac_sha2",
+        "//k256",
+        "//ripemd",
+        "//sha256",
+        "//sha512",
+        "//weierstrass",
+        "//word",
+        "@rattle//library/std",
+    ],
+)

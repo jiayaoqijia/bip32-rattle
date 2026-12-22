@@ -1,0 +1,228 @@
+-- Copyright 2026 The bip32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- BIP 32, hierarchical deterministic wallets, as a definition that the code is proved against. The section names are
+-- those of BIP 32. Keys, points and their bytes are those of `k256/specs/Lib.antt`, which follows SEC 1, and HMAC with
+-- SHA-512 is that of `hmac_sha2/specs`, which follows FIPS 198-1.
+
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.bip32.types use child_number-ChildNumber, error-Error
+from Rattle.bs58.specs use bitcoin, checked, encode, read, then_unchecked
+from Rattle.bs58.types use Enabled
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.hmac_sha2.specs use hmac
+from Rattle.k256.specs use compressed, decode, public_key, secret_key, tweaked_public, tweaked_secret
+from Rattle.ripemd.specs use ripemd160
+from Rattle.sha256.specs use sha256
+from Rattle.sha512.specs.Fips use sha512
+from Rattle.weierstrass.specs use Point
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- A child number as a number, and a result with one
+abbrev pub numbers : List child_number-ChildNumber → List ℕ
+numbers [] = []
+numbers (c ∷ rest) = c.field-0 ∷ numbers rest
+
+abbrev pub child_result : Result child_number-ChildNumber error-Error → Result ℕ error-Error
+child_result (Ok c) = Ok c.field-0
+child_result (Err e) = Err e
+
+-- ---- What an extended key holds besides its key: section "Serialization format"
+
+pub record Attrs : Type 0 where
+  pub depth : ℕ
+  pub parent : List ℕ
+  pub child : ℕ
+  pub chain : List ℕ
+
+abbrev pub attrs : ℕ → List ℕ → ℕ → List ℕ → Attrs
+attrs d p c ch = record { depth = d; parent = p; child = c; chain = ch; }
+
+-- An extended private key: a secret key from 1 to n - 1, and its attributes
+pub record Private : Type 0 where
+  pub secret : ℕ
+  pub about : Attrs
+
+abbrev pub private : ℕ → Attrs → Private
+private k a = record { secret = k; about = a; }
+
+-- An extended public key: a point other than infinity, and its attributes
+pub record Public : Type 0 where
+  pub point : Point
+  pub about : Attrs
+
+abbrev pub public : Point → Attrs → Public
+public P a = record { point = P; about = a; }
+
+-- ---- Conventions
+
+abbrev pub ser32 : ℕ → List ℕ
+ser32 i = big_endian 4 i
+
+abbrev pub ser256 : ℕ → List ℕ
+ser256 k = big_endian 32 k
+
+-- A child number of 2^31 or more is hardened.
+abbrev pub hardened : ℕ → Bool
+hardened i = leb (2 ^ 31) i
+
+abbrev pub hmac512 : List ℕ → List ℕ → List ℕ
+hmac512 key text = hmac sha512 128 key text
+
+-- Section "Key identifiers": the first 32 bits of HASH160 of the compressed point
+abbrev pub fingerprint : Point → List ℕ
+fingerprint P = take 4 (ripemd160 (sha256 (compressed P)))
+
+-- ---- Section "Master key generation". The crate takes seeds of 16, 32 and 64 bytes only.
+
+abbrev pub bitcoin_seed : List ℕ
+bitcoin_seed = [ 66, 105, 116, 99, 111, 105, 110, 32, 115, 101, 101, 100 ]
+
+abbrev pub seed_fits : ℕ → Bool
+seed_fits size = eqb size 16 || eqb size 32 || eqb size 64
+
+abbrev pub master_of : List ℕ → Result Private error-Error
+master_of I =
+  elim (secret_key (take 32 I)) [
+    | none ↦ Err error-Error.Crypto
+    | some k ↦ Ok (private k (attrs 0 (replicate 4 0) 0 (take 32 (drop 32 I))))
+  ]
+
+abbrev pub master : List ℕ → Result Private error-Error
+master seed = cond (seed_fits (length seed)) (master_of (hmac512 bitcoin_seed seed)) (Err error-Error.SeedLength)
+
+-- ---- Section "Child key derivation functions". The depth is one byte, so a key of depth 255 has no children.
+
+-- CKDpriv, once I = HMAC-SHA512(c_par, data) is known: k_i = parse256(I_L) + k_par mod n, unless I_L is 0, n or more,
+-- or k_i is 0. P is the parent's public key.
+abbrev pub private_child : Private → ℕ → Point → List ℕ → Result Private error-Error
+private_child x i P I =
+  elim (tweaked_secret x.secret (of_big_endian (take 32 I))) [
+    | none ↦ Err error-Error.Crypto
+    | some k ↦ Ok (private k (attrs (x.about.depth + 1) (fingerprint P) i (take 32 (drop 32 I))))
+  ]
+
+-- What the HMAC of CKDpriv reads after the chain code
+abbrev pub private_data : Private → ℕ → Point → List ℕ
+private_data x i P = cond (hardened i) (0 ∷ ser256 x.secret) (compressed P) ++ ser32 i
+
+abbrev pub derive_private : Private → ℕ → Result Private error-Error
+derive_private x i =
+  cond (ltb x.about.depth 255)
+    (elim (public_key x.secret) [
+      | none ↦ Err error-Error.Crypto
+      | some P ↦ private_child x i P (hmac512 x.about.chain (private_data x i P))
+    ])
+    (Err error-Error.Depth)
+
+-- CKDpub, for a child number below 2^31: K_i = point(parse256(I_L)) + K_par
+abbrev pub public_child : Public → ℕ → List ℕ → Result Public error-Error
+public_child x i I =
+  elim (tweaked_public x.point (of_big_endian (take 32 I))) [
+    | none ↦ Err error-Error.Crypto
+    | some Q ↦ Ok (public Q (attrs (x.about.depth + 1) (fingerprint x.point) i (take 32 (drop 32 I))))
+  ]
+
+abbrev pub derive_public : Public → ℕ → Result Public error-Error
+derive_public x i =
+  cond (ltb x.about.depth 255)
+    (cond (hardened i) (Err error-Error.ChildNumber)
+      (public_child x i (hmac512 x.about.chain (compressed x.point ++ ser32 i))))
+    (Err error-Error.Depth)
+
+-- N((k, c)): the same attributes, with the public key
+abbrev pub neuter : Private → Option Public
+neuter x = elim (public_key x.secret) [ none ↦ none | some P ↦ some (public P x.about) ]
+
+-- A path, one child after the other, from the first error on
+abbrev pub derive_path : Private → List ℕ → Result Private error-Error
+derive_path x [] = Ok x
+derive_path x (i ∷ rest) =
+  elim (derive_private x i) [
+    | Ok y ↦ derive_path y rest
+    | Err e ↦ Err e
+  ]
+
+abbrev pub from_path : List ℕ → List ℕ → Result Private error-Error
+from_path seed path = elim (master seed) [ Ok x ↦ derive_path x path | Err e ↦ Err e ]
+
+-- ---- Section "Serialization format": 78 bytes, in Base58Check
+
+abbrev pub serialized : ℕ → Attrs → List ℕ → List ℕ
+serialized version a key =
+  ser32 version ++ (a.depth ∷ (a.parent ++ (ser32 a.child ++ (a.chain ++ key))))
+
+abbrev pub private_text : ℕ → Private → List ℕ
+private_text version x = encode bitcoin (checked (Enabled none) (serialized version x.about (0 ∷ ser256 x.secret)))
+
+abbrev pub public_text : ℕ → Public → List ℕ
+public_text version x = encode bitcoin (checked (Enabled none) (serialized version x.about (compressed x.point)))
+
+-- The attributes in 78 bytes
+abbrev pub attrs_of : List ℕ → Attrs
+attrs_of bytes =
+  attrs (get_or bytes 4 0) (take 4 (drop 5 bytes)) (of_big_endian (take 4 (drop 9 bytes))) (take 32 (drop 13 bytes))
+
+-- A letter of ASCII. The four characters in front of a key say whether it is private or public.
+abbrev pub letter : ℕ → Bool
+letter c = (leb 65 c && leb c 90) || (leb 97 c && leb c 122)
+
+abbrev pub letters : List ℕ → Bool
+letters text = letter (get_or text 0 0) && letter (get_or text 1 0) && letter (get_or text 2 0) && letter (get_or text 3 0)
+
+abbrev pub ends_in : List ℕ → (a b c : ℕ) → Bool
+ends_in text a b c = leb 4 (length text) && eqb (get_or text 1 0) a && eqb (get_or text 2 0) b && eqb (get_or text 3 0) c
+
+abbrev pub says_private : List ℕ → Bool
+says_private text = ends_in text 112 114 118
+
+abbrev pub says_public : List ℕ → Bool
+says_public text = ends_in text 112 117 98
+
+-- The 78 bytes of a text: an error of Base58Check, more bytes than 78 (for which the crate has no room), or fewer.
+abbrev pub bytes_of : List ℕ → Result (List ℕ) error-Error
+bytes_of text =
+  elim (then_unchecked (Enabled none) (read bitcoin text)) [
+    | Err _ ↦ Err error-Error.Base58
+    | Ok bytes ↦
+      cond (ltb 78 (length bytes)) (Err error-Error.Base58)
+        (cond (ltb (length bytes) 78) (Err error-Error.Decode)
+          (cond (letters text) (Ok bytes) (Err error-Error.Decode)))
+  ]
+
+-- A private key from its bytes: the prefix has to end in "prv", and the key is a 0 and the secret.
+abbrev pub private_of : List ℕ → List ℕ → Result Private error-Error
+private_of text bytes =
+  cond (says_private text && eqb (get_or bytes 45 0) 0)
+    (elim (secret_key (take 32 (drop 46 bytes))) [
+      | none ↦ Err error-Error.Crypto
+      | some k ↦ Ok (private k (attrs_of bytes))
+    ])
+    (Err error-Error.Crypto)
+
+abbrev pub parse_private : List ℕ → Result Private error-Error
+parse_private text = elim (bytes_of text) [ Ok bytes ↦ private_of text bytes | Err e ↦ Err e ]
+
+-- A public key from its bytes: a point, or a private key, whose public key is taken
+abbrev pub public_of : List ℕ → List ℕ → Result Public error-Error
+public_of text bytes =
+  cond (says_public text)
+    (elim (decode (take 33 (drop 45 bytes))) [
+      | none ↦ Err error-Error.Crypto
+      | some P ↦ Ok (public P (attrs_of bytes))
+    ])
+    (elim (private_of text bytes) [
+      | Err e ↦ Err e
+      | Ok x ↦ elim (neuter x) [ none ↦ Err error-Error.Crypto | some y ↦ Ok y ]
+    ])
+
+abbrev pub parse_public : List ℕ → Result Public error-Error
+parse_public text = elim (bytes_of text) [ Ok bytes ↦ public_of text bytes | Err e ↦ Err e ]

@@ -1,0 +1,64 @@
+// Copyright 2026 The bip32-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The number of a child: below 2^31 for a normal child, and 2^31 or more for a hardened one
+
+use crate::error::Error;
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+
+/// A child number. A contract sees the number as `field-0`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ChildNumber(pub u32);
+
+impl ChildNumber {
+    pub const BYTE_SIZE: usize = 4;
+
+    pub const HARDENED_FLAG: u32 = 1 << 31;
+
+    /// The child with this index, hardened or not. The index has to be below 2^31.
+    pub fn new(index: u32, hardened: bool) -> Result<ChildNumber, Error>
+        ensures {
+            specs.child_result result ≡ cond (ltb index (2 ^ 31)) (Ok (cond hardened (index + 2 ^ 31) index)) (Err types.error-Error.ChildNumber)
+        }
+    {
+        if index >= Self::HARDENED_FLAG {
+            Err(Error::ChildNumber)
+        } else if hardened {
+            Ok(ChildNumber(index + Self::HARDENED_FLAG))
+        } else {
+            Ok(ChildNumber(index))
+        }
+    }
+
+    pub fn from_bytes(bytes: [u8; 4]) -> ChildNumber
+        ensures { result.field-0 ≡ of_big_endian bytes }
+    {
+        ChildNumber(u32::from_be_bytes(bytes))
+    }
+
+    pub fn to_bytes(self) -> [u8; 4]
+        ensures { result ≡ big_endian 4 self.field-0 }
+    {
+        self.0.to_be_bytes()
+    }
+
+    /// The number without the hardened bit
+    pub fn index(self) -> u32
+        ensures { result ≡ self.field-0 % 2 ^ 31 }
+    {
+        self.0 % Self::HARDENED_FLAG
+    }
+
+    pub fn is_hardened(&self) -> bool
+        ensures { result ≡ specs.hardened self.now.field-0 }
+    {
+        self.0 >= Self::HARDENED_FLAG
+    }
+}
+
+impl From<u32> for ChildNumber {
+    fn from(n: u32) -> ChildNumber {
+        ChildNumber(n)
+    }
+}

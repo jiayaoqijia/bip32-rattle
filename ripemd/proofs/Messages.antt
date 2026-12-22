@@ -1,0 +1,46 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The ripemd-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a hasher holds is what `after` says, and a digest is its hash value as bytes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.ripemd.specs use block, compress, hash, initial
+from Rattle.ripemd.specs.Internal use Holds, chain
+from Rattle.ripemd.specs.State use Hasher, after
+from native.List use length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- From the initial value, the chain is the paper's `hash`.
+pub chain-initial : (bytes : List ℕ) (n : ℕ) → chain initial bytes n ≡ hash n bytes
+unfolding chain
+chain-initial bytes zero = refl
+chain-initial bytes (suc n) = ap (λ h. compress h (block bytes n)) (chain-initial bytes n)
+
+abbrev pub hasher : (h : List ℕ) (len : ℕ) (buffer : List ℕ) → Hasher
+hasher h len buffer = record { value = h; rest = take (len % 64) buffer; size = len }
+
+pub holds : (m h buffer : List ℕ) (num len : ℕ)
+    → num ≡ len % 64
+    → hasher h len buffer ≡ after m
+    → Holds initial m h buffer num len
+unfolding after
+holds m h buffer num len is_num is =
+    let total : len ≡ length m % 2 ^ 64 = ap (λ it. it.size) is in
+    record {
+      chained = ap (λ it. it.value) is ∙ sym (chain-initial m (length m / 64));
+      count = omega only (is_num, total);
+      rest = ap (λ n. take n buffer) is_num ∙ ap (λ it. it.rest) is;
+      total = total;
+    }
+
+pub is-after : (m h buffer : List ℕ) (num len : ℕ) → Holds initial m h buffer num len → hasher h len buffer ≡ after m
+unfolding after
+is-after m h buffer num len held =
+    let count : len % 64 ≡ num = omega only (held.count, held.total) in
+    λ i. record {
+      value = (held.chained ∙ chain-initial m (length m / 64)) i;
+      rest = (ap (λ n. take n buffer) count ∙ held.rest) i;
+      size = held.total i;
+    }

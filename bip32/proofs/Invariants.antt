@@ -1,0 +1,29 @@
+-- Copyright 2026 The bip32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bip32.crate.given use
+    extended_key-impl-XPrv-derive_from_path-given, path-child_number_of-given, path-impl-DerivationPath-from_str-given
+from Rattle.bip32.specs use derive_path, from_path, numbers
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub path-child_number_of {𝓁} : path-child_number_of-given {𝓁, _}
+path-child_number_of = record {
+  loop-i = λ now. (now.i ≤ now.end) × (now.end ≤ length now.text.now) × (now.value < 2 ^ 32);
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub path-impl-DerivationPath-from_str {𝓁} : path-impl-DerivationPath-from_str-given {𝓁, _}
+path-impl-DerivationPath-from_str = record {
+  loop-i = λ now. (now.start ≤ now.i) × (2 ≤ now.i) × (now.i ≤ length now.bytes.now + 1);
+  loop-i-measure = λ now. length now.bytes + 1 - now.i;
+}
+
+abbrev pub extended_key-impl-XPrv-derive_from_path {𝓁} : extended_key-impl-XPrv-derive_from_path-given {𝓁, _}
+extended_key-impl-XPrv-derive_from_path = record {
+  loop-child = λ now. from_path now.seed.now now.path.now ≡ derive_path now.key (numbers now.child-iterator);
+}

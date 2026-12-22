@@ -1,0 +1,13 @@
+-- Copyright 2026 The ripemd-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Paper` is the definition, as its authors give it. `State` says what a hasher is after a message. The contracts for
+-- callers mention nothing else. `Internal` is for the steps inside this crate, and `Lemmas` has facts for callers.
+
+pub mod Internal
+pub mod Lemmas
+pub mod Paper
+pub mod State
+pub from Internal use *
+pub from Paper use *
+pub from State use *

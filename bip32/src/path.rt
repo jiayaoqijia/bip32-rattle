@@ -1,0 +1,117 @@
+// Copyright 2026 The bip32-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Paths of child numbers, and their text such as `m/44'/0'/0'/0/1`
+
+use crate::child_number::ChildNumber;
+use crate::error::Error;
+use std::marker::Model;
+
+/// A path from a master key. A contract sees the list of child numbers.
+#[derive(Clone, Drop)]
+pub struct DerivationPath {
+    path: Vec<ChildNumber>,
+}
+
+impl Model for DerivationPath {
+    ghost Value = { List ℕ };
+    ghost DerivationPath = { λ path. specs.numbers path };
+}
+
+impl DerivationPath {
+    /// The empty path, `m`
+    pub fn new() -> DerivationPath
+        ensures { result ≡ [] }
+    {
+        DerivationPath { path: Vec::new() }
+    }
+
+    pub fn as_slice(&self) -> &[ChildNumber]
+        ensures { specs.numbers result.now ≡ self.now }
+    {
+        self.path.as_slice()
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.path.len()
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.path.len() == 0
+    }
+
+    pub fn push(&mut self, child_number: ChildNumber)
+        ensures { self.new ≡ self.old ++ [ child_number.field-0 ] }
+    {
+        self.path.push(child_number)
+    }
+
+    /// The path that `m`, slashes and child numbers spell. Tested, and not proved.
+    pub fn from_str(text: &str) -> Result<DerivationPath, Error> {
+        let bytes = text.as_bytes();
+        if bytes.len() == 0 || bytes[0] != b'm' {
+            return Err(Error::Decode);
+        }
+        if bytes.len() == 1 {
+            return Ok(DerivationPath::new());
+        }
+        if bytes[1] != b'/' {
+            return Err(Error::Decode);
+        }
+        let mut path = DerivationPath::new();
+        let mut start = 2;
+        let mut i = 2;
+        while i <= bytes.len() {
+            if i == bytes.len() || bytes[i] == b'/' {
+                match child_number_of(&bytes[start..i]) {
+                    Ok(child) => path.push(child),
+                    Err(error) => return Err(error),
+                }
+                start = i + 1;
+            }
+            i += 1;
+        }
+        Ok(path)
+    }
+}
+
+/// A child number such as `42`, `42'` or `42h`, as the crate reads it with `u32::from_str`. Tested, and not proved.
+pub(crate) fn child_number_of(text: &[u8]) -> Result<ChildNumber, Error> {
+    let mut end = text.len();
+    let mut hardened = false;
+    if end > 0 && (text[end - 1] == b'\'' || text[end - 1] == b'h') {
+        end -= 1;
+        hardened = true;
+    }
+    let mut i = 0;
+    if end > 1 && text[0] == b'+' {
+        i = 1;
+    }
+    if i == end {
+        return Err(Error::ChildNumber);
+    }
+    let mut value: u64 = 0;
+    while i < end {
+        let c = text[i];
+        if c < b'0' || c > b'9' {
+            return Err(Error::ChildNumber);
+        }
+        value = value * 10 + (c - b'0') as u64;
+        if value > 0xffffffff {
+            return Err(Error::ChildNumber);
+        }
+        i += 1;
+    }
+    ChildNumber::new(value as u32, hardened)
+}
+
+impl ChildNumber {
+    /// The child number that a text such as `42'` spells. Tested, and not proved.
+    pub fn from_str(text: &str) -> Result<ChildNumber, Error> {
+        child_number_of(text.as_bytes())
+    }
+}

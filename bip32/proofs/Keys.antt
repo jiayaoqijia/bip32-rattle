@@ -1,0 +1,194 @@
+-- Copyright 2026 The bip32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Children of keys, and keys as text
+from RattleGenerated.Prelude use ThisTarget
+mod Keys ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+use Rattle.bip32.crate.needs as needs
+from Rattle.bip32.specs use
+    Private, Public, attrs, derive_private, derive_public, fingerprint, hardened, hmac512, private, private_child,
+    private_data, private_text, public, public_child, ser256, ser32
+from Rattle.bip32.types use error-Error
+from Rattle.k256.specs use public_key, tweaked_public, tweaked_secret
+from Rattle.weierstrass.specs use Point
+from RattleGenerated.Prelude use Err, Ok
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.List use drop, take
+from std.Option use Option, none, some
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.hmac_sha2.specs use hmac
+from Rattle.k256.specs use compressed
+from Rattle.sha512.specs.Fips use sha512
+from native.Bool use ltb
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- CKDpub once the tweak is known
+pub public-cases : (x : Public) (i : ℕ) (I : List ℕ) (o : Option Point)
+    → tweaked_public x.point (of_big_endian (take 32 I)) ≡ o
+    → public_child x i I
+      ≡ elim o [
+          | none ↦ Err error-Error.Crypto
+          | some Q ↦ Ok (public Q (attrs (x.about.depth + 1) (fingerprint x.point) i (take 32 (drop 32 I))))
+        ]
+public-cases x i I o e =
+    subst
+      (λ w. elim w [
+          | none ↦ Err error-Error.Crypto
+          | some Q ↦ Ok (public Q (attrs (x.about.depth + 1) (fingerprint x.point) i (take 32 (drop 32 I))))
+        ]
+        ≡ elim o [
+          | none ↦ Err error-Error.Crypto
+          | some Q ↦ Ok (public Q (attrs (x.about.depth + 1) (fingerprint x.point) i (take 32 (drop 32 I))))
+        ])
+      (sym e) refl
+
+pub extended_key-impl-XPub-derive_child-returns {𝓁} : needs.extended_key-impl-XPub-derive_child-returns-goal {𝓁}
+extended_key-impl-XPub-derive_child-returns known =
+    let P = known.fields_of-self.public_key in
+    let c = known.args.child_number.field-0 in
+    let a = known.fields_of-self-attrs in
+    let e1 = known.extend_from_slice.ensures.value in
+    let e2 = known.extend_from_slice-2.ensures.value in
+    let one : known.borrow-extend_from_slice.new ≡ compressed P =
+      e1.2 ∙ ap (λ l. l ++ e1.0) known.new-data.ensures.value ∙ equal_clones _ e1.0 e1.1
+      ∙ known.to_sec1_bytes.ensures.value in
+    let two : known.borrow-extend_from_slice-2.new ≡ compressed P ++ ser32 c =
+      e2.2 ∙ ap₂ (λ u v. u ++ v) one (equal_clones _ e2.0 e2.1 ∙ known.to_bytes.ensures.value) in
+    let text : known.deref.result.now ≡ compressed P ++ ser32 c = known.deref.ensures.value ∙ two in
+    let I : known.HMAC_SHA512-i.result ≡ hmac512 a.chain_code (compressed P ++ ser32 c) =
+      known.HMAC_SHA512-i.ensures.value ∙ ap (hmac sha512 128 a.chain_code) text in
+    let x : Public = public P (attrs a.depth a.parent_fingerprint a.child_number.field-0 a.chain_code) in
+    let lt : ltb a.depth 255 ≡ true = grind in
+    let soft : hardened c ≡ false = sym known.is_hardened.ensures.value ∙ known.if-is_hardened.is in
+    let A : derive_public known.args.self.now c ≡ public_child x c (hmac512 a.chain_code (compressed P ++ ser32 c)) =
+      rw (known.fields_of-self.is, a.is, lt, soft) refl in
+    let T : tweaked_public P (of_big_endian (take 32 (hmac512 a.chain_code (compressed P ++ ser32 c))))
+        ≡ known.add_tweak.result =
+      sym (known.add_tweak.ensures.value ∙ ap (λ l. tweaked_public P (of_big_endian l))
+        (known.chunk32.ensures.value ∙ ap (λ l. take 32 l) I)) in
+    let B = public-cases x c (hmac512 a.chain_code (compressed P ++ ser32 c)) known.add_tweak.result T in
+    elim known.match-add_tweak.branch [
+      | inl way ↦
+        way.value-is
+        ∙ ap₂ (λ f ch. Ok (public way.in-Some.field-0 (attrs (a.depth + 1) f c ch)))
+            way.fingerprint.ensures.value (way.chunk32-in-Some.ensures.value ∙ ap (λ l. take 32 (drop 32 l)) I)
+        ∙ sym (A ∙ B ∙ ap (λ o. elim o [
+            | none ↦ Err error-Error.Crypto
+            | some Q ↦ Ok (public Q (attrs (a.depth + 1) (fingerprint P) c
+                (take 32 (drop 32 (hmac512 a.chain_code (compressed P ++ ser32 c))))))
+          ]) way.in-Some.is)
+      | inr way ↦
+        way.value-is
+        ∙ sym (A ∙ B ∙ ap (λ o. elim o [
+            | none ↦ Err error-Error.Crypto
+            | some Q ↦ Ok (public Q (attrs (a.depth + 1) (fingerprint P) c
+                (take 32 (drop 32 (hmac512 a.chain_code (compressed P ++ ser32 c))))))
+          ]) way.in-None.is)
+    ]
+
+-- CKDpriv, with the parent's public key
+pub derive-private-at : (x : Private) (i : ℕ) (P : Point) → ltb x.about.depth 255 ≡ true → public_key x.secret ≡ some P
+    → derive_private x i ≡ private_child x i P (hmac512 x.about.chain (private_data x i P))
+derive-private-at x i P lt key =
+    subst
+      (λ w. cond (ltb x.about.depth 255)
+          (elim w [
+            | none ↦ Err error-Error.Crypto
+            | some Q ↦ private_child x i Q (hmac512 x.about.chain (private_data x i Q))
+          ])
+          (Err error-Error.Depth)
+        ≡ private_child x i P (hmac512 x.about.chain (private_data x i P)))
+      (sym key) (rw lt refl)
+
+-- CKDpriv once the tweak is known
+pub private-cases : (x : Private) (i : ℕ) (P : Point) (I : List ℕ) (o : Option ℕ)
+    → tweaked_secret x.secret (of_big_endian (take 32 I)) ≡ o
+    → private_child x i P I
+      ≡ elim o [
+          | none ↦ Err error-Error.Crypto
+          | some k ↦ Ok (private k (attrs (x.about.depth + 1) (fingerprint P) i (take 32 (drop 32 I))))
+        ]
+private-cases x i P I o e =
+    subst
+      (λ w. elim w [
+          | none ↦ Err error-Error.Crypto
+          | some k ↦ Ok (private k (attrs (x.about.depth + 1) (fingerprint P) i (take 32 (drop 32 I))))
+        ]
+        ≡ elim o [
+          | none ↦ Err error-Error.Crypto
+          | some k ↦ Ok (private k (attrs (x.about.depth + 1) (fingerprint P) i (take 32 (drop 32 I))))
+        ])
+      (sym e) refl
+
+pub extended_key-impl-XPrv-derive_child-returns {𝓁} : needs.extended_key-impl-XPrv-derive_child-returns-goal {𝓁}
+extended_key-impl-XPrv-derive_child-returns known =
+    let k = known.fields_of-self.private_key in
+    let P = known.in-Some.field-0 in
+    let c = known.args.child_number.field-0 in
+    let a = known.fields_of-self-attrs in
+    let x : Private = private k (attrs a.depth a.parent_fingerprint a.child_number.field-0 a.chain_code) in
+    let key : public_key k ≡ some P = sym known.public_key.ensures.value ∙ known.in-Some.is in
+    let front : known.if-is_hardened.data ≡ cond (hardened c) (0 ∷ ser256 k) (compressed P) =
+      elim known.if-is_hardened.branch [
+        | inl way ↦
+          let e = way.extend_from_slice.ensures.value in
+          way.data-is ∙ e.2
+          ∙ ap₂ (λ u v. u ++ v) (way.push.ensures.value ∙ ap (λ l. l ++ [ 0 ]) known.new-data.ensures.value)
+              (equal_clones _ e.0 e.1 ∙ way.to_bytes.ensures.value)
+          ∙ ap (λ b. cond b (0 ∷ ser256 k) (compressed P))
+              (sym (sym known.is_hardened.ensures.value ∙ way.if-is_hardened.is))
+        | inr way ↦
+          let e = way.extend_from_slice-else-is_hardened.ensures.value in
+          way.data-is ∙ e.2 ∙ ap (λ l. l ++ e.0) known.new-data.ensures.value ∙ equal_clones _ e.0 e.1
+          ∙ way.to_sec1_bytes.ensures.value
+          ∙ ap (λ b. cond b (0 ∷ ser256 k) (compressed P))
+              (sym (sym known.is_hardened.ensures.value ∙ way.if-is_hardened.is))
+      ] in
+    let e2 = known.extend_from_slice-2.ensures.value in
+    let two : known.borrow-extend_from_slice-2.new ≡ private_data x c P =
+      e2.2 ∙ ap₂ (λ u v. u ++ v) front (equal_clones _ e2.0 e2.1 ∙ known.to_bytes-2.ensures.value) in
+    let text : known.deref.result.now ≡ private_data x c P = known.deref.ensures.value ∙ two in
+    let I : known.HMAC_SHA512-i.result ≡ hmac512 a.chain_code (private_data x c P) =
+      known.HMAC_SHA512-i.ensures.value ∙ ap (hmac sha512 128 a.chain_code) text in
+    let lt : ltb a.depth 255 ≡ true = grind in
+    let A : derive_private known.args.self.now c ≡ private_child x c P (hmac512 a.chain_code (private_data x c P)) =
+      rw (known.fields_of-self.is, a.is) (derive-private-at x c P lt key) in
+    let T : tweaked_secret k (of_big_endian (take 32 (hmac512 a.chain_code (private_data x c P))))
+        ≡ known.add_tweak.result =
+      sym (known.add_tweak.ensures.value ∙ ap (λ l. tweaked_secret k (of_big_endian l))
+        (known.chunk32.ensures.value ∙ ap (λ l. take 32 l) I)) in
+    let B = private-cases x c P (hmac512 a.chain_code (private_data x c P)) known.add_tweak.result T in
+    elim known.match-add_tweak.branch [
+      | inl way ↦
+        way.value-is
+        ∙ ap₂ (λ f ch. Ok (private way.in-Some-add_tweak.field-0 (attrs (a.depth + 1) f c ch)))
+            way.fingerprint.ensures.value (way.chunk32-in-Some.ensures.value ∙ ap (λ l. take 32 (drop 32 l)) I)
+        ∙ sym (A ∙ B ∙ ap (λ o. elim o [
+            | none ↦ Err error-Error.Crypto
+            | some j ↦ Ok (private j (attrs (a.depth + 1) (fingerprint P) c
+                (take 32 (drop 32 (hmac512 a.chain_code (private_data x c P))))))
+          ]) way.in-Some-add_tweak.is)
+      | inr way ↦
+        way.value-is
+        ∙ sym (A ∙ B ∙ ap (λ o. elim o [
+            | none ↦ Err error-Error.Crypto
+            | some j ↦ Ok (private j (attrs (a.depth + 1) (fingerprint P) c
+                (take 32 (drop 32 (hmac512 a.chain_code (private_data x c P))))))
+          ]) way.in-None-add_tweak.is)
+    ]
+
+pub extended_key-impl-XPrv-to_string-returns {𝓁} : needs.extended_key-impl-XPrv-to_string-returns-goal {𝓁}
+extended_key-impl-XPrv-to_string-returns known =
+    let k = known.fields_of-self.private_key in
+    let e = known.extend_from_slice.ensures.value in
+    let key : known.deref.result.now ≡ 0 ∷ ser256 k =
+      known.deref.ensures.value ∙ e.2
+      ∙ ap₂ (λ u v. u ++ v) (known.push.ensures.value ∙ ap (λ l. l ++ [ 0 ]) known.new-key.ensures.value)
+          (equal_clones _ e.0 e.1 ∙ known.to_bytes.ensures.value) in
+    rw (known.encode_text.ensures.value, key, known.fields_of-self.is) refl

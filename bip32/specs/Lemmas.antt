@@ -1,0 +1,19 @@
+-- Copyright 2026 The bip32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on the definition
+
+from Prim.Native.Nat use suc, ℕ
+from native.List use length
+from Rattle.bip32.specs use numbers
+from Rattle.bip32.types use child_number-ChildNumber
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+pub numbers-append : (xs ys : List child_number-ChildNumber) → numbers (xs ++ ys) ≡ numbers xs ++ numbers ys
+numbers-append [] ys = refl
+numbers-append (x ∷ xs) ys = ap (λ rest. x.field-0 ∷ rest) (numbers-append xs ys)
+
+pub length-numbers : (xs : List child_number-ChildNumber) → length (numbers xs) ≡ length xs
+length-numbers [] = refl
+length-numbers (x ∷ xs) = ap suc (length-numbers xs)

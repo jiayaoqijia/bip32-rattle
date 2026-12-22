@@ -1,0 +1,469 @@
+// Copyright 2026 The bip32-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Extended keys: master keys from a seed, children, and their text in Base58Check
+
+use crate::child_number::ChildNumber;
+use crate::error::Error;
+use crate::path::DerivationPath;
+use hmac_sha2::HMAC_SHA512;
+use k256::{PublicKey, SecretKey};
+use ripemd::ripemd160;
+use sha256::SHA256;
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+ghost { from Rattle.k256.specs use compressed };
+ghost { from Rattle.bs58.specs use bitcoin, checked, encode };
+ghost { from Rattle.bs58.types use Enabled };
+ghost { from native.List use get_or };
+
+/// What an extended key holds besides its key. A contract sees `specs.Attrs`.
+#[derive(Clone, Copy)]
+pub struct ExtendedKeyAttrs {
+    /// 0 for a master key, 1 for its children, and so on
+    pub depth: u8,
+    /// The first four bytes of the identifier of the parent, and zeros for a master key
+    pub parent_fingerprint: [u8; 4],
+    /// Which child of its parent the key is
+    pub child_number: ChildNumber,
+    /// The chain code
+    pub chain_code: [u8; 32],
+}
+
+impl Model for ExtendedKeyAttrs {
+    ghost Value = { specs.Attrs };
+    ghost ExtendedKeyAttrs = {
+        λ depth parent_fingerprint child_number chain_code. specs.attrs depth parent_fingerprint child_number.field-0 chain_code
+    };
+}
+
+/// The four letters and the version in front of an extended key
+#[derive(Clone, Copy)]
+pub struct Prefix {
+    chars: [u8; 4],
+    version: u32,
+}
+
+impl Prefix {
+    pub const LENGTH: usize = 4;
+    pub const TPRV: Prefix = Prefix { chars: [b't', b'p', b'r', b'v'], version: 0x04358394 };
+    pub const TPUB: Prefix = Prefix { chars: [b't', b'p', b'u', b'b'], version: 0x043587cf };
+    pub const XPRV: Prefix = Prefix { chars: [b'x', b'p', b'r', b'v'], version: 0x0488ade4 };
+    pub const XPUB: Prefix = Prefix { chars: [b'x', b'p', b'u', b'b'], version: 0x0488b21e };
+    pub const YPRV: Prefix = Prefix { chars: [b'y', b'p', b'r', b'v'], version: 0x049d7878 };
+    pub const YPUB: Prefix = Prefix { chars: [b'y', b'p', b'u', b'b'], version: 0x049d7cb2 };
+    pub const ZPRV: Prefix = Prefix { chars: [b'z', b'p', b'r', b'v'], version: 0x04b2430c };
+    pub const ZPUB: Prefix = Prefix { chars: [b'z', b'p', b'u', b'b'], version: 0x04b24746 };
+
+    /// The four letters, as bytes
+    pub fn chars(self) -> [u8; 4]
+        ensures { result ≡ self.chars }
+    {
+        self.chars
+    }
+
+    pub fn version(self) -> u32
+        ensures { result ≡ self.version }
+    {
+        self.version
+    }
+
+    pub fn to_bytes(self) -> [u8; 4]
+        ensures { result ≡ big_endian 4 self.version }
+    {
+        self.version.to_be_bytes()
+    }
+
+    /// Whether the letters end in "prv"
+    pub fn is_private(self) -> bool
+        ensures { result ≡ specs.says_private self.chars }
+    {
+        ends_in(&self.chars, b'p', b'r', b'v')
+    }
+
+    /// Whether the letters end in "pub"
+    pub fn is_public(self) -> bool
+        ensures { result ≡ specs.says_public self.chars }
+    {
+        ends_in(&self.chars, b'p', b'u', b'b')
+    }
+}
+
+/// An extended private key. A contract sees `specs.Private`.
+#[derive(Clone, Copy)]
+pub struct XPrv {
+    private_key: SecretKey,
+    attrs: ExtendedKeyAttrs,
+}
+
+impl Model for XPrv {
+    ghost Value = { specs.Private };
+    ghost XPrv = { λ private_key attrs. specs.private private_key attrs };
+}
+
+/// An extended public key. A contract sees `specs.Public`.
+#[derive(Clone, Copy)]
+pub struct XPub {
+    public_key: PublicKey,
+    attrs: ExtendedKeyAttrs,
+}
+
+impl Model for XPub {
+    ghost Value = { specs.Public };
+    ghost XPub = { λ public_key attrs. specs.public public_key attrs };
+}
+
+/// The 4 bytes of `bytes` from `at` on
+fn chunk4(bytes: &[u8], at: usize) -> [u8; 4]
+    requires { at + 4 ≤ length bytes.now }
+    ensures { result ≡ take 4 (drop at bytes.now) }
+{
+    match bytes[at..].first_chunk::<4>() {
+        Some(part) => *part,
+        None => [0; 4],
+    }
+}
+
+/// The 32 bytes of `bytes` from `at` on
+fn chunk32(bytes: &[u8], at: usize) -> [u8; 32]
+    requires { at + 32 ≤ length bytes.now }
+    ensures { result ≡ take 32 (drop at bytes.now) }
+{
+    match bytes[at..].first_chunk::<32>() {
+        Some(part) => *part,
+        None => [0; 32],
+    }
+}
+
+/// The 33 bytes of `bytes` from `at` on
+fn chunk33(bytes: &[u8], at: usize) -> [u8; 33]
+    requires { at + 33 ≤ length bytes.now }
+    ensures { result ≡ take 33 (drop at bytes.now) }
+{
+    match bytes[at..].first_chunk::<33>() {
+        Some(part) => *part,
+        None => [0; 33],
+    }
+}
+
+/// The first four bytes of HASH160 of the compressed point
+fn fingerprint(point: &PublicKey) -> [u8; 4]
+    ensures { result ≡ specs.fingerprint point.now }
+{
+    chunk4(&ripemd160(&SHA256(&point.to_sec1_bytes())), 0)
+}
+
+/// Whether the letters at 1, 2 and 3 are these
+fn ends_in(text: &[u8], a: u8, b: u8, c: u8) -> bool
+    ensures { result ≡ specs.ends_in text.now a b c }
+{
+    text.len() >= 4 && text[1] == a && text[2] == b && text[3] == c
+}
+
+/// Whether the byte at `at` is an ASCII letter
+fn letter_at(text: &[u8], at: usize) -> bool
+    ensures { result ≡ specs.letter (get_or text.now at 0) }
+{
+    if at < text.len() {
+        let c = text[at];
+        (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
+    } else {
+        false
+    }
+}
+
+/// The 78 bytes of an extended key, in Base58Check
+fn encode_text(version: u32, attrs: &ExtendedKeyAttrs, key: &[u8]) -> String
+    ensures { result ≡ encode bitcoin (checked (Enabled None) (specs.serialized version attrs.now key.now)) }
+{
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&version.to_be_bytes());
+    bytes.push(attrs.depth);
+    bytes.extend_from_slice(&attrs.parent_fingerprint);
+    bytes.extend_from_slice(&attrs.child_number.to_bytes());
+    bytes.extend_from_slice(&attrs.chain_code);
+    bytes.extend_from_slice(key);
+    bs58::encode::check_string(&bytes)
+}
+
+/// The 78 bytes that a text spells, with letters in front
+fn bytes_of(text: &[u8]) -> Result<Vec<u8>, Error>
+    ensures { result ≡ specs.bytes_of text.now }
+{
+    match bs58::decode::check_vec(text) {
+        Err(_) => Err(Error::Base58),
+        Ok(bytes) => {
+            if bytes.len() > 78 {
+                Err(Error::Base58)
+            } else if bytes.len() < 78 {
+                Err(Error::Decode)
+            } else if letter_at(text, 0) && letter_at(text, 1) && letter_at(text, 2) && letter_at(text, 3) {
+                Ok(bytes)
+            } else {
+                Err(Error::Decode)
+            }
+        }
+    }
+}
+
+/// The attributes in 78 bytes
+fn attrs_of(bytes: &[u8]) -> ExtendedKeyAttrs
+    requires { 78 ≤ length bytes.now }
+    ensures { result ≡ specs.attrs_of bytes.now }
+{
+    ExtendedKeyAttrs {
+        depth: bytes[4],
+        parent_fingerprint: chunk4(bytes, 5),
+        child_number: ChildNumber::from_bytes(chunk4(bytes, 9)),
+        chain_code: chunk32(bytes, 13),
+    }
+}
+
+/// A private key in 78 bytes
+fn private_of(text: &[u8], bytes: &[u8]) -> Result<XPrv, Error>
+    requires { length bytes.now ≡ 78 }
+    ensures { result ≡ specs.private_of text.now bytes.now }
+{
+    if !(ends_in(text, b'p', b'r', b'v') && bytes[45] == 0) {
+        return Err(Error::Crypto);
+    }
+    match SecretKey::from_bytes(&chunk32(bytes, 46)) {
+        Some(private_key) => Ok(XPrv { private_key, attrs: attrs_of(bytes) }),
+        None => Err(Error::Crypto),
+    }
+}
+
+/// A public key in 78 bytes, or the public key of a private one
+fn public_of(text: &[u8], bytes: &[u8]) -> Result<XPub, Error>
+    requires { length bytes.now ≡ 78 }
+    ensures { result ≡ specs.public_of text.now bytes.now }
+{
+    if ends_in(text, b'p', b'u', b'b') {
+        return match PublicKey::from_sec1_bytes(&chunk33(bytes, 45)) {
+            Some(public_key) => Ok(XPub { public_key, attrs: attrs_of(bytes) }),
+            None => Err(Error::Crypto),
+        };
+    }
+    match private_of(text, bytes) {
+        Ok(key) => match key.public_key() {
+            Some(public) => Ok(public),
+            None => Err(Error::Crypto),
+        },
+        Err(error) => Err(error),
+    }
+}
+
+/// The master key of a seed, from the HMAC of the seed
+fn master_of(i: &[u8; 64]) -> Result<XPrv, Error>
+    ensures { result ≡ specs.master_of i.now }
+{
+    match SecretKey::from_bytes(&chunk32(i, 0)) {
+        Some(private_key) => Ok(XPrv {
+            private_key,
+            attrs: ExtendedKeyAttrs {
+                depth: 0,
+                parent_fingerprint: [0; 4],
+                child_number: ChildNumber(0),
+                chain_code: chunk32(i, 32),
+            },
+        }),
+        None => Err(Error::Crypto),
+    }
+}
+
+impl XPrv {
+    /// The master key of a seed of 16, 32 or 64 bytes
+    pub fn new(seed: &[u8]) -> Result<XPrv, Error>
+        ensures { result ≡ specs.master seed.now }
+    {
+        let size = seed.len();
+        if !(size == 16 || size == 32 || size == 64) {
+            return Err(Error::SeedLength);
+        }
+        master_of(&HMAC_SHA512(b"Bitcoin seed", seed))
+    }
+
+    /// The master key of a seed, and then its children along the path
+    pub fn derive_from_path(seed: &[u8], path: &DerivationPath) -> Result<XPrv, Error>
+        ensures { result ≡ specs.from_path seed.now path.now }
+    {
+        let mut key = match XPrv::new(seed) {
+            Ok(key) => key,
+            Err(error) => return Err(error),
+        };
+        for &child in path.as_slice() {
+            key = match key.derive_child(child) {
+                Ok(next) => next,
+                Err(error) => return Err(error),
+            };
+        }
+        Ok(key)
+    }
+
+    /// The child with this number: CKDpriv
+    pub fn derive_child(&self, child_number: ChildNumber) -> Result<XPrv, Error>
+        ensures { result ≡ specs.derive_private self.now child_number.field-0 }
+    {
+        let depth = self.attrs.depth;
+        if depth == 255 {
+            return Err(Error::Depth);
+        }
+        let parent = match self.private_key.public_key() {
+            Some(point) => point,
+            None => return Err(Error::Crypto),
+        };
+        let mut data = Vec::new();
+        if child_number.is_hardened() {
+            data.push(0);
+            data.extend_from_slice(&self.private_key.to_bytes());
+        } else {
+            data.extend_from_slice(&parent.to_sec1_bytes());
+        }
+        data.extend_from_slice(&child_number.to_bytes());
+        let i = HMAC_SHA512(&self.attrs.chain_code, &data);
+        match self.private_key.add_tweak(&chunk32(&i, 0)) {
+            Some(private_key) => Ok(XPrv {
+                private_key,
+                attrs: ExtendedKeyAttrs {
+                    depth: depth + 1,
+                    parent_fingerprint: fingerprint(&parent),
+                    child_number,
+                    chain_code: chunk32(&i, 32),
+                },
+            }),
+            None => Err(Error::Crypto),
+        }
+    }
+
+    pub fn private_key(&self) -> SecretKey
+        ensures { result ≡ self.now.secret }
+    {
+        self.private_key
+    }
+
+    /// The extended public key: N((k, c)). It is never `None`, but that is not proved, as in k256-rattle.
+    pub fn public_key(&self) -> Option<XPub>
+        ensures { result ≡ specs.neuter self.now }
+    {
+        match self.private_key.public_key() {
+            Some(public_key) => Some(XPub { public_key, attrs: self.attrs }),
+            None => None,
+        }
+    }
+
+    pub fn attrs(&self) -> ExtendedKeyAttrs
+        ensures { result ≡ self.now.about }
+    {
+        self.attrs
+    }
+
+    /// The secret key in 32 bytes
+    pub fn to_bytes(&self) -> [u8; 32]
+        ensures { result ≡ big_endian 32 self.now.secret }
+    {
+        self.private_key.to_bytes()
+    }
+
+    /// The key in Base58Check, with the version of `prefix`
+    pub fn to_string(&self, prefix: Prefix) -> String
+        ensures { result ≡ specs.private_text prefix.version self.now }
+    {
+        let mut key = Vec::new();
+        key.push(0);
+        key.extend_from_slice(&self.private_key.to_bytes());
+        encode_text(prefix.version, &self.attrs, &key)
+    }
+
+    /// The key that a text in Base58Check spells
+    pub fn from_str(text: &str) -> Result<XPrv, Error>
+        ensures { result ≡ specs.parse_private text.now }
+    {
+        let text = text.as_bytes();
+        match bytes_of(text) {
+            Ok(bytes) => private_of(text, &bytes),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl XPub {
+    pub fn new(public_key: PublicKey, attrs: ExtendedKeyAttrs) -> XPub
+        ensures { result ≡ specs.public public_key attrs }
+    {
+        XPub { public_key, attrs }
+    }
+
+    /// The child with this number, which has to be below 2^31: CKDpub
+    pub fn derive_child(&self, child_number: ChildNumber) -> Result<XPub, Error>
+        ensures { result ≡ specs.derive_public self.now child_number.field-0 }
+    {
+        let depth = self.attrs.depth;
+        if depth == 255 {
+            return Err(Error::Depth);
+        }
+        if child_number.is_hardened() {
+            return Err(Error::ChildNumber);
+        }
+        let mut data = Vec::new();
+        data.extend_from_slice(&self.public_key.to_sec1_bytes());
+        data.extend_from_slice(&child_number.to_bytes());
+        let i = HMAC_SHA512(&self.attrs.chain_code, &data);
+        match self.public_key.add_tweak(&chunk32(&i, 0)) {
+            Some(public_key) => Ok(XPub {
+                public_key,
+                attrs: ExtendedKeyAttrs {
+                    depth: depth + 1,
+                    parent_fingerprint: fingerprint(&self.public_key),
+                    child_number,
+                    chain_code: chunk32(&i, 32),
+                },
+            }),
+            None => Err(Error::Crypto),
+        }
+    }
+
+    pub fn public_key(&self) -> PublicKey
+        ensures { result ≡ self.now.point }
+    {
+        self.public_key
+    }
+
+    pub fn attrs(&self) -> ExtendedKeyAttrs
+        ensures { result ≡ self.now.about }
+    {
+        self.attrs
+    }
+
+    /// The first four bytes of the key's identifier
+    pub fn fingerprint(&self) -> [u8; 4]
+        ensures { result ≡ specs.fingerprint self.now.point }
+    {
+        fingerprint(&self.public_key)
+    }
+
+    /// The compressed point in 33 bytes
+    pub fn to_bytes(&self) -> [u8; 33]
+        ensures { result ≡ compressed self.now.point }
+    {
+        self.public_key.to_sec1_bytes()
+    }
+
+    /// The key in Base58Check, with the version of `prefix`
+    pub fn to_string(&self, prefix: Prefix) -> String
+        ensures { result ≡ specs.public_text prefix.version self.now }
+    {
+        encode_text(prefix.version, &self.attrs, &self.public_key.to_sec1_bytes())
+    }
+
+    /// The key that a text in Base58Check spells. A private key gives its public key.
+    pub fn from_str(text: &str) -> Result<XPub, Error>
+        ensures { result ≡ specs.parse_public text.now }
+    {
+        let text = text.as_bytes();
+        match bytes_of(text) {
+            Ok(bytes) => public_of(text, &bytes),
+            Err(error) => Err(error),
+        }
+    }
+}

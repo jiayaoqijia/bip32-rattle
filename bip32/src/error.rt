@@ -1,0 +1,38 @@
+// Copyright 2026 The bip32-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The errors, with the texts of the Rust crate
+
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    /// The text isn't Base58Check, or has more bytes than an extended key.
+    Base58,
+    /// Unused here: the crate has it for BIP 39.
+    Bip39,
+    /// A child number of 2^31 or more where it has to be smaller.
+    ChildNumber,
+    /// A key that isn't one, or a tweak that doesn't give one.
+    Crypto,
+    /// Bytes that don't make an extended key.
+    Decode,
+    /// A child of a key of depth 255.
+    Depth,
+    /// A seed of other than 16, 32 or 64 bytes.
+    SeedLength,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Error::Base58 => write!(f, "base58 error"),
+            Error::Bip39 => write!(f, "bip39 error"),
+            Error::ChildNumber => write!(f, "invalid child number"),
+            Error::Crypto => write!(f, "cryptographic error"),
+            Error::Decode => write!(f, "decoding error"),
+            Error::Depth => write!(f, "maximum derivation depth exceeded"),
+            Error::SeedLength => write!(f, "seed length invalid"),
+        }
+    }
+}

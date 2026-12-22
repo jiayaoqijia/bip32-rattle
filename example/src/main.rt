@@ -1,0 +1,58 @@
+// Copyright 2026 The bip32-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Derives keys of BIP 32's first test vector, and proves something about a function that does.
+
+#![targets("x86_64-linux")]
+
+use bip32::{ChildNumber, Error, Prefix, XPrv};
+
+ghost { from Rattle.bip32.specs use from_path };
+
+/// The account m/44'/0'/0' of BIP 44. The contract says that it is BIP 32's key at that path.
+#[total]
+pub fn account(seed: &[u8]) -> Result<XPrv, Error>
+    ensures { result ≡ from_path seed.now [ 2147483692, 2147483648, 2147483648 ] }
+{
+    let master = match XPrv::new(seed) {
+        Ok(key) => key,
+        Err(error) => return Err(error),
+    };
+    let purpose = match master.derive_child(ChildNumber(0x8000002c)) {
+        Ok(key) => key,
+        Err(error) => return Err(error),
+    };
+    let coin = match purpose.derive_child(ChildNumber(0x80000000)) {
+        Ok(key) => key,
+        Err(error) => return Err(error),
+    };
+    coin.derive_child(ChildNumber(0x80000000))
+}
+
+#[unconfined]
+fn main() {
+    let seed: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    let master = XPrv::new(&seed).unwrap();
+    println!("m:          {}", master.to_string(Prefix::XPRV));
+    let child = master.derive_child(ChildNumber::new(0, true).unwrap()).unwrap();
+    println!("m/0'        {}", child.to_string(Prefix::XPRV));
+    let public = child.public_key().unwrap();
+    println!("m/0' (pub)  {}", public.to_string(Prefix::XPUB));
+    let grandchild = public.derive_child(ChildNumber(1)).unwrap();
+    println!("m/0'/1 pub  {}", grandchild.to_string(Prefix::XPUB));
+    assert!(
+        grandchild.to_string(Prefix::XPUB)
+            == child.derive_child(ChildNumber(1)).unwrap().public_key().unwrap().to_string(Prefix::XPUB)
+    );
+    let text = master.to_string(Prefix::XPRV);
+    assert!(XPrv::from_str(&text).unwrap().to_string(Prefix::XPRV) == text);
+    match public.derive_child(ChildNumber::new(2, true).unwrap()) {
+        Err(Error::ChildNumber) => println!("a public key has no hardened children"),
+        _ => assert!(false),
+    }
+    match XPrv::new(&seed[..15]) {
+        Err(Error::SeedLength) => println!("a seed of 15 bytes is refused"),
+        _ => assert!(false),
+    }
+    println!("account m/44'/0'/0': {}", account(&seed).unwrap().to_string(Prefix::XPRV));
+}
